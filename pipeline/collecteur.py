@@ -25,7 +25,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = Path(__file__).parent
 REPO = "https://raw.githubusercontent.com/koala73/worldmonitor/main"
-FEEDS_TS = REPO + "/src/config/feeds.ts"
+CATALOGUE = REPO + "/shared/news-catalog.json"   # catalogue actuel (JSON)
+FEEDS_TS = REPO + "/src/config/feeds.ts"          # ancien emplacement (repli)
 TIERS = REPO + "/shared/source-tiers.json"
 UA = {"User-Agent": "Mozilla/5.0 (WorldMonitorPipeline/1.0)"}
 
@@ -46,7 +47,35 @@ def parse_feeds(ts_text):
             out.append((name, url))
     return out
 
+def parse_catalogue(json_bytes):
+    """Extrait [(nom, url)] de shared/news-catalog.json (clé « feeds »)."""
+    data = json.loads(json_bytes)
+    seen, out = set(), []
+    for f in data.get("feeds", []):
+        name, url = (f.get("name") or "").strip(), f.get("url")
+        if not name or not isinstance(url, str) or not url.startswith("http"):
+            continue
+        if url not in seen:
+            seen.add(url)
+            out.append((name, url))
+    return out
 
+
+def charger_flux():
+    """Catalogue JSON d'abord, ancien feeds.ts en repli."""
+    try:
+        feeds = parse_catalogue(fetch(CATALOGUE))
+        if feeds:
+            return feeds
+        print("⚠ news-catalog.json : aucun flux reconnu, repli sur feeds.ts")
+    except Exception as e:
+        print(f"⚠ news-catalog.json illisible ({type(e).__name__}: {e}), repli sur feeds.ts")
+    try:
+        return parse_feeds(fetch(FEEDS_TS).decode("utf-8", "replace"))
+    except Exception as e:
+        print(f"⚠ feeds.ts illisible ({type(e).__name__}: {e})")
+        return []
+     
 def parse_rss(xml_bytes):
     """Extrait [(titre, lien, date_iso)] d'un flux RSS ou Atom, avec tolérance."""
     items = []
@@ -99,7 +128,11 @@ def main():
     args = ap.parse_args()
 
     print("Téléchargement du catalogue World Monitor…")
-    feeds = parse_feeds(fetch(FEEDS_TS).decode("utf-8", "replace"))
+    feeds = charger_flux()
+    if not feeds:
+        # Échec explicite : sinon le workflow « réussit » sans rien collecter
+        sys.exit("ERREUR : aucun flux trouvé dans le catalogue World Monitor "
+                 "(structure du dépôt amont modifiée ?)")
     try:
         tiers = json.loads(fetch(TIERS))
         (HERE / "source-tiers.json").write_text(
