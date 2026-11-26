@@ -172,10 +172,19 @@ def lire_fichier(path):
 _assets = {}   # cache : release → set des noms de fichiers en ligne (None = pas de release)
 
 
-def _gh(*args, check=True):
-    return subprocess.run(["gh", *args, "-R", REPO], capture_output=True, text=True,
-                          check=check)
-
+#def _gh(*args, check=True):
+#    return subprocess.run(["gh", *args, "-R", REPO], capture_output=True, text=True,
+#                          check=check)
+def _gh(*args, check=True, essais=3):
+    """Commande gh ; réessaie (limites de débit, réseau) et affiche l'erreur réelle."""
+    import time
+    for i in range(essais):
+        r = subprocess.run(["gh", *args, "-R", REPO], capture_output=True, text=True)
+        if r.returncode == 0 or not check:
+            return r
+        print(f"  ⚠ gh {' '.join(args[:3])} (essai {i + 1}/{essais}) : {r.stderr.strip()}")
+        time.sleep(10 * (i + 1))
+    raise RuntimeError(f"gh {' '.join(args)} : {r.stderr.strip()}")
 
 def assets_en_ligne(release):
     """Fichiers présents dans une Release (None si la Release n'existe pas).
